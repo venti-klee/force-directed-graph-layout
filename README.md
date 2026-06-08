@@ -1,138 +1,152 @@
 # Force-directed Graph Layout
 
-## Project Goal
+一个 Canvas 版力导向图布局 demo，目标是复刻 Observable 的 D3 force-directed graph 示例，但不使用 `d3-force`，也不使用 `d3-quadtree`。
 
-This project recreates the Observable D3 force-directed graph example with a custom force-directed layout implementation. It uses Canvas for rendering and does not use D3 force simulation internals.
-
-Reference target:
+参考目标：
 
 https://observablehq.com/@d3/force-directed-graph/2
 
-## 中文说明
+## 项目目标
 
-本项目的目标是复刻 Observable 的 D3 force-directed graph 示例，但布局算法不调用 `d3-force`。节点位置、速度、link spring force、charge / repulsion force、center force、alpha cooling、velocity decay、drag reheat 都由项目代码自行实现。
+本项目用于科研训练和算法实现练习，重点不是调用现成的 D3 force simulation，而是自己实现力导向布局的核心过程：
 
-渲染层使用 Canvas，而不是 SVG。这样在 1千节点和 1万节点模式下可以减少 DOM 数量，保持平移、缩放和拖拽的可用性。大图默认使用自定义 Barnes-Hut quadtree 优化排斥力；项目没有使用 `d3-quadtree`。
+- 自定义 force simulation；
+- 自定义 link spring force；
+- 自定义 charge / repulsion force；
+- 自定义 center force；
+- alpha cooling；
+- velocity decay；
+- drag interaction；
+- 自定义 Barnes-Hut quadtree；
+- Canvas 2D 渲染；
+- 100 节点、1千节点、1万节点测试模式。
 
-1万节点模式使用 performance profile：更大的 `theta`、有限的 `distanceMax`、更高的 `alphaMin`，并在冷却稳定后进入 paused 状态。paused 后不会继续执行昂贵的 Barnes-Hut tick，只在 pan、zoom、hover、drag、resize 或配置变化时按需重绘。
+## 作业限制
 
-## Requirements
+本项目遵守以下限制：
 
-- Replicate the behavior and visual style of an Observable force-directed graph.
-- Do not use `d3.force` directly.
-- Keep the graph interactive at 1k and 10k nodes.
-- Implement the layout algorithm locally instead of delegating to a force-layout library.
+- 不使用 `d3-force`；
+- 不调用 `d3.forceSimulation`；
+- 不调用 `d3.forceManyBody`；
+- 不调用 `d3.forceLink`；
+- 不调用任何 `d3.force` API；
+- 不使用 `d3-quadtree`；
+- Barnes-Hut quadtree 由项目代码自行实现；
+- 目前不使用 Web Worker。
 
-## Features
+## 已实现功能
 
-- Canvas 2D renderer.
-- Custom simulation loop.
-- Link spring force.
-- Charge / repulsion force.
-- Center force.
-- Alpha cooling.
-- Velocity decay.
-- Drag interaction with temporary fixed positions.
-- Custom Barnes-Hut quadtree.
-- 100 nodes, 1k nodes, and 10k nodes modes.
-- Barnes-Hut mode by default, with pairwise mode kept for small-graph debugging.
-- Pan and zoom interaction.
-- Hover tooltip for node ids.
-- Performance metrics and copyable performance reports.
-- Pause after cooling so stable 10k graphs stop expensive ticks.
-- Dirty rendering in paused state so the 10k graph redraws only when needed.
+- Canvas 2D renderer；
+- 随机图生成；
+- 100 节点、1千节点、1万节点模式切换；
+- Barnes-Hut 模式默认启用；
+- 两两计算 pairwise 模式保留为小图 debug 选项；
+- 边的弹簧力 link spring force；
+- 节点间排斥力 charge / repulsion force；
+- 中心吸引力 center force；
+- alpha cooling；
+- velocity decay；
+- 鼠标滚轮缩放；
+- 拖动画布平移；
+- 拖拽节点并临时固定 `fx` / `fy`；
+- hover tooltip；
+- 性能指标面板；
+- 复制性能报告；
+- `window.__forceGraphMetrics` 调试接口；
+- 1万节点稳定后自动 paused；
+- paused 状态下 dirty render，避免持续重绘。
 
-## Algorithm
+## 算法说明
 
-Each node stores an id, group, position, velocity, and optional fixed coordinates for dragging.
+每个节点保存：
 
-Each simulation tick applies these steps:
+- `id`
+- `group`
+- `x`
+- `y`
+- `vx`
+- `vy`
+- 可选 `fx`
+- 可选 `fy`
 
-1. Link spring force pulls connected nodes toward a target distance.
-2. Charge force pushes nodes apart.
-3. Center force gently pulls the graph toward the viewport center.
-4. Velocity decay damps motion.
-5. Positions are updated from velocity.
-6. Alpha cools over time until the simulation pauses.
+每个 simulation tick 大致执行：
 
-When a node is dragged, its `fx` and `fy` fields temporarily fix its position. Dragging reheats the simulation so nearby nodes can adjust, and releasing the node lets it move freely again.
+1. 计算 link spring force，让连接的节点趋向目标距离；
+2. 计算 charge / repulsion force，让节点互相排斥；
+3. 计算 center force，让整体图形靠近画布中心；
+4. 应用 velocity decay，衰减速度；
+5. 根据速度更新节点位置；
+6. 更新 alpha，让布局逐渐冷却；
+7. alpha 降到阈值后进入 paused 状态。
 
-## Barnes-Hut Optimization
+拖拽节点时，节点会临时设置 `fx` / `fy` 固定在鼠标位置，并 reheat simulation。释放后取消固定，让节点重新参与布局。
 
-Naive pairwise repulsion is O(n^2), which becomes too expensive for 10k nodes. This project keeps pairwise repulsion as a debug option, but uses a custom Barnes-Hut quadtree by default.
+## Barnes-Hut 优化
 
-The quadtree groups nearby nodes into cells. Each cell stores:
+直接两两计算排斥力是 O(n²)。在 1万节点下，这会非常慢。
 
-- cell bounds;
-- child cells;
-- leaf node index;
-- mass;
-- center of mass.
+因此项目实现了自定义 Barnes-Hut quadtree：
 
-For each node, the simulation traverses the quadtree. If a cell is far enough away, the whole cell is treated as one body at its center of mass. The approximation condition is:
+- 每个 cell 保存边界 `x0, y0, x1, y1`；
+- 每个 cell 可以有四个 children；
+- 叶子 cell 保存对应节点下标；
+- 每个 cell 自底向上计算 `mass`；
+- 每个 cell 自底向上计算 center of mass；
+- 对远处 cell 使用整体近似，而不是访问其中每个节点。
+
+Barnes-Hut 的核心判断条件是：
 
 ```text
 cellWidth / distance < theta
 ```
 
-This project implements the quadtree itself and does not use `d3-quadtree`.
+如果满足条件，就把这个 cell 当作一个整体质量点来计算排斥力；否则继续访问子 cell。
 
-## Performance Strategy
+项目没有使用 `d3-quadtree`。
 
-- Canvas rendering instead of SVG.
-- Barnes-Hut repulsion instead of O(n^2) pairwise repulsion for large graphs.
-- 10k-specific performance profile.
-- Larger `theta` for more aggressive Barnes-Hut approximation in 10k mode.
-- `distanceMax` to skip far-away charge calculations.
-- Higher `alphaMin` in 10k mode so stable layouts pause earlier.
-- Paused state after cooling: no expensive simulation ticks once stable.
-- Dirty render in paused state: redraw only after pan, zoom, hover, drag, resize, or config changes.
-- Lightweight adaptive rendering for 10k mode.
-- Metrics UI updates at low frequency and is collapsed by default.
+## 性能策略
 
-## How to Run
+为了支持 1千节点和 1万节点，本项目采用这些策略：
 
-Install dependencies:
+- 使用 Canvas 而不是 SVG，避免创建大量 DOM 节点；
+- 大图默认使用 Barnes-Hut，而不是 O(n²) pairwise；
+- 1万节点使用 performance profile；
+- 1万节点下使用更大的 `theta`，提高近似程度；
+- 使用 `distanceMax` 限制排斥力最大作用距离；
+- 使用更高的 `alphaMin`，让大图更快进入稳定状态；
+- alpha 冷却后自动 paused，不再执行昂贵 tick；
+- paused 状态下使用 dirty render，只在 pan、zoom、hover、drag、resize 或配置变化时重绘；
+- 性能面板低频更新，避免 UI 本身造成额外压力。
+
+## 如何运行
+
+安装依赖：
 
 ```bash
 npm install
 ```
 
-Start the development server:
+启动开发服务器：
 
 ```bash
 npm run dev
 ```
 
-Build for production:
-
-```bash
-npm run build
-```
-
-Then open:
+打开：
 
 ```text
 http://127.0.0.1:5173/
 ```
 
-中文运行方式：
+构建生产版本：
 
 ```bash
-npm install
-npm run dev
 npm run build
 ```
 
-开发服务器默认地址是：
+## 如何验证限制
 
-```text
-http://127.0.0.1:5173/
-```
-
-## How to Verify Restrictions
-
-Search source and dependency files for:
+可以搜索源码和依赖文件：
 
 ```text
 d3-force
@@ -143,15 +157,34 @@ d3.force
 d3-quadtree
 ```
 
-These terms may appear in documentation as restrictions, but they should not appear as imported dependencies or called APIs in the application source.
+这些词可能会出现在 README 或 AGENTS.md 的限制说明中，但不应该作为依赖或功能代码 API 调用出现在 `package.json`、`package-lock.json`、`src/` 等文件里。
 
-验收时可以重点检查 `package.json`、`package-lock.json` 和 `src/` 目录，确认没有把 `d3-force` 或 `d3-quadtree` 作为依赖引入，也没有在功能代码中调用 `forceSimulation`、`forceManyBody`、`forceLink` 或 `d3.force`。
+## 性能指标
 
-## Performance Metrics
+页面默认显示一行简短指标：
 
-The page shows a compact metrics summary by default. Click `显示性能详情` to open rolling statistics and the copy button.
+- 节点；
+- 帧率；
+- 布局计算；
+- 绘制；
+- 冷却值；
+- simulation 状态。
 
-The app also exposes:
+点击“显示性能详情”可以查看 rolling stats：
+
+- FPS 平均 / 最低 / P95；
+- tick 平均 / P95 / 最大；
+- render 平均 / P95 / 最大；
+- dropped frames；
+- 当前图规模；
+- charge mode；
+- profile；
+- theta；
+- distanceMax；
+- tick skip；
+- last render reason。
+
+也可以在控制台调用：
 
 ```js
 window.__forceGraphMetrics.getReport()
@@ -160,41 +193,27 @@ window.__forceGraphMetrics.reset()
 window.__forceGraphMetrics.getCurrentConfig()
 ```
 
-Use `复制性能报告` to copy a text report for analysis.
+## 当前限制
 
-## Known Limitations
+- 1万节点初始 cooling 阶段仍然有计算压力；
+- 稳定后通过 paused 和 dirty render 保持交互可用；
+- hover 命中检测仍然比较简单，后续可以加入空间索引；
+- simulation 仍然运行在主线程；
+- 当前重点是证明自定义 force layout 和 Barnes-Hut 优化，不是完整工业级图引擎。
 
-- 10k nodes can still be heavy during the initial cooling phase.
-- Stable 10k graphs stay usable by pausing simulation after cooling.
-- The current implementation prioritizes demonstrating a custom layout and Barnes-Hut optimization, not being a full industrial graph engine.
-- Hover detection is still simple and could be improved with a spatial index.
-- Simulation still runs on the main thread.
+## 未来改进
 
-中文限制说明：
+- Move simulation to a Web Worker；
+- 使用 typed arrays 存储节点和边，提高内存和计算效率；
+- 为 hover / drag hit testing 添加空间索引；
+- 支持真实数据集导入；
+- 增加更多 layout 参数控制；
+- 增加自动化浏览器性能测试。
 
-- 1万节点初始 cooling 阶段仍然有计算压力。
-- 稳定后通过 paused 和 dirty render 保持交互可用。
-- 当前重点是证明自定义 force layout 和 Barnes-Hut 优化，而不是完整工业级图引擎。
-- hover 命中检测仍可继续用空间索引优化。
-- simulation 仍在主线程运行，Web Worker 是下一步最值得做的优化。
+## 汇报要点
 
-## Future Work
+本项目从零实现了一个力导向图布局系统。它没有使用 `d3-force`，而是自己实现 link spring force、charge force、center force、alpha cooling、velocity decay 和 drag reheat。
 
-- Move simulation to a Web Worker.
-- Use typed arrays for node and link data.
-- Add a spatial index for hover and drag hit testing.
-- Add real datasets.
-- Add more layout controls.
-- Add automated browser performance tests.
+小图可以使用 O(n²) 两两排斥力进行 debug；大图默认使用自定义 Barnes-Hut quadtree，把远处节点群近似成一个 center of mass，从而降低计算量。
 
-## Presentation Notes
-
-This project implements a force-directed graph layout from scratch. The goal was to reproduce the Observable D3 force-directed graph experience without using D3 force APIs.
-
-The custom simulation includes link spring force, node repulsion, center force, alpha cooling, velocity decay, and drag reheating. Nodes move according to forces and gradually stabilize as alpha cools.
-
-The simple O(n^2) repulsion works for small graphs but is too slow for 10k nodes. Barnes-Hut improves this by grouping far-away nodes into quadtree cells and using each cell's center of mass as an approximation.
-
-The 10k mode stays usable through Canvas rendering, Barnes-Hut charge force, a performance profile, alpha-based pausing, dirty rendering, and low-frequency metrics updates.
-
-The main remaining limitation is that simulation still runs on the main thread during active cooling. Moving simulation to a Web Worker would be the next major improvement.
+1万节点模式仍然在初始布局阶段有压力，但通过 Canvas 渲染、Barnes-Hut、performance profile、alpha paused 和 dirty render，可以在稳定后保持可交互。下一步最值得做的优化是把 simulation 移到 Web Worker。
